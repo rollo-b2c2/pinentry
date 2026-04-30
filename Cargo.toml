@@ -1,5 +1,5 @@
 [package]
-name = "pinentry"
+name = "pinentry-rust"
 version = "0.1.0"
 edition = "2024"
 
