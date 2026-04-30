@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use security_framework::passwords::get_generic_password;
+use security_framework::passwords::{get_generic_password, set_generic_password};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,20 +8,13 @@ use std::process::Command;
 #[command(name = "pinentry-keychain", about = "macOS Keychain-backed pinentry for gpg-agent")]
 struct Cli {
     #[command(subcommand)]
-    command: Cmd,
+    command: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
     /// Save the YubiKey PIN to the Keychain and wire up ~/.gnupg/gpg-agent.conf
-    Install {
-        /// Keychain service name
-        #[arg(short = 's', long, default_value = "gpg-pin")]
-        service: String,
-        /// Keychain account name
-        #[arg(short = 'a', long, default_value = "gpg")]
-        account: String,
-    },
+    Install,
 }
 
 fn fetch_pin() -> Result<String, Box<dyn std::error::Error>> {
@@ -63,26 +56,14 @@ fn run_pinentry() -> io::Result<()> {
     Ok(())
 }
 
-fn install(service: &str, account: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn install() -> Result<(), Box<dyn std::error::Error>> {
     let exe = std::env::current_exe()?;
     println!("Pinentry binary: {}", exe.display());
-
     let pin = rpassword::prompt_password("YubiKey PIN: ")?;
-
-    let status = Command::new("security")
-        .args([
-            "add-generic-password", "-U",
-            "-s", service,
-            "-a", account,
-            "-w", &pin,
-        ])
-        .status()?;
-    if !status.success() {
-        return Err(format!("`security add-generic-password` exited with {status}").into());
-    }
-    println!("PIN saved (service={service}, account={account})");
-
+    set_generic_password("gpg-pin", "gpg", pin.as_bytes())?;
+    println!("PIN saved.");
     write_gpg_agent_conf(&exe)?;
+
     let status = Command::new("gpgconf").args(["--kill", "gpg-agent"]).status()?;
     if !status.success() {
         return Err(format!("`gpgconf --kill gpg-agent` exited with {status}").into());
@@ -97,24 +78,16 @@ fn write_gpg_agent_conf(exe: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(path.parent().unwrap())?;
 
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let managed = ["default-cache-ttl", "max-cache-ttl", "pinentry-program"];
-    let kept = existing
+    let kept: Vec<&str> = existing
         .lines()
-        .filter(|l| {
-            let k = l.split_whitespace().next().unwrap_or("");
-            !managed.contains(&k)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+        .filter(|l| l.split_whitespace().next() != Some("pinentry-program"))
+        .collect();
 
-    let mut out = kept.trim_end().to_string();
+    let mut out = kept.join("\n").trim_end().to_string();
     if !out.is_empty() {
-        out.push_str("\n\n");
+        out.push('\n');
     }
-    out.push_str(&format!(
-        "default-cache-ttl 86400\nmax-cache-ttl 86400\npinentry-program {}\n",
-        exe.display()
-    ));
+    out.push_str(&format!("pinentry-program {}\n", exe.display()));
     std::fs::write(&path, out)?;
     println!("Updated {}", path.display());
     Ok(())
@@ -122,9 +95,8 @@ fn write_gpg_agent_conf(exe: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("install") {
-        match Cli::parse().command {
-            Cmd::Install { service, account } => install(&service, &account)?,
-        }
+        let _ = Cli::parse();
+        install()?;
     } else {
         run_pinentry()?;
     }
