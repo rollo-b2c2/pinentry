@@ -1,0 +1,9 @@
+[package]
+name = "pinentry"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+security-framework = "3"
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
